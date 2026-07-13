@@ -1,73 +1,94 @@
 import datetime
+import configparser
 from pathlib import Path
-from string import Template
 from threading import Thread
-from tkinter import Tk, Button, Label, Entry, Frame, filedialog, ttk
+
+import tkinter as tk
+from tkinter import filedialog, ttk
 
 from just_playback import Playback
 
-import helper
+
+# from string import Template
+# from tkinter import Tk, Button, Label, Entry, Frame, filedialog, ttk
+# import helper
 
 
 CONFIG_FILE = "config.ini"
-config = helper.read_config(CONFIG_FILE)
+BASE_PATH = Path(__file__).parent
 
 
-class DeltaTemplate(Template):
-    delimiter = "%"
+# Method to read config file settings
+def read_config(config_file):
+    config_obj = configparser.ConfigParser()
+    config_obj.read(config_file)
+    return config_obj
 
 
-def strf_delta(time_delta, fmt):
-    d = {"D": time_delta.days}
-    d["H"], rem = divmod(time_delta.seconds, 3600)
-    d["M"], d["S"] = divmod(rem, 60)
-    t = DeltaTemplate(fmt)
-    return t.substitute(**d)
+# def save_config(config_file, config_data):
+#     """Save the configuration to the file."""
+#     with open(config_file, "w") as file:
+#         for key, value in config_data.items():
+#             file.write(f'{key} = {value}')
 
+def save_config(config_file, config_obj, section, field, value):
+    config_obj[section][field] = value
+    with open(config_file, "w") as file_obj:
+        config_obj.write(file_obj)
+    return
 
-class EventTimer(Frame):
+def strf_delta(time_delta):
+    d = {
+        "D": time_delta // 86400,
+        "H": time_delta // 3600,
+        "M": (time_delta // 60) % 60,
+        "S": time_delta % 60
+    }
+    return f'{d["H"]:0>2d}:{d["M"]:0>2d}:{d["S"]:0>2d}'
+
+class EventTimer(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
-        self.pack()
 
         self.fmt = "%H:%M:%S"
         self.color = "steelblue4"
 
-        self._sound_path = str(app.base_path / config['AppSettings']['sound_path'])
-        # Get sound files
-        self._start_event_sound = str(Path(self._sound_path, config["AppSettings"]["starting_sound"]))
-        self._warning_sound = str(Path(self._sound_path, config["AppSettings"]["warning_sound"]))
-        self._end_event_sound = str(Path(self._sound_path, config["AppSettings"]["ending_sound"]))
+        self._sound_path = BASE_PATH / config['AppSettings']['sound_path']
+        self._start_event_sound = str(self._sound_path / config["AppSettings"]["starting_sound"])
+        self._warning_sound = str(self._sound_path / config["AppSettings"]["warning_sound"])
+        self._end_event_sound = str(self._sound_path / config["AppSettings"]["ending_sound"])
 
-        # Get event_timings.
         self._event_duration = int(config['AppSettings']['event_duration'])
         self._warning_time = int(config['AppSettings']['warning_time'])
-        # Initialise variables
+
+        self.timer_running = False
         self.time_now = None
         self.start_time = None
         self.finish_time = None
         self._alarm_id = None
-        self.timer_running = False
+
+        self.pack()
 
         # Create application Notebook
         my_notebook = ttk.Notebook(self)
-        my_notebook.pack()
 
         # Create application frames
         # Create frame for main application.
-        self.my_frame1 = Frame(my_notebook, width=800, height=500, padx=10)
+        self.my_frame1 = ttk.Frame(my_notebook, width=800, height=500, padx=10)
         self.my_frame1.pack(fill="both", expand=1)
 
         # Create frame to manage configuration options.
-        self.my_frame2 = Frame(my_notebook, width=800, height=300)
+        self.my_frame2 = ttk.Frame(my_notebook, width=800, height=300)
         self.my_frame2.pack(fill="both", expand=1)
 
+        my_notebook.pack()
+
         # create sub frame for "play-sound" buttons
-        self.sound_frame = Frame(self.my_frame1, width=700, height=100)
+        self.sound_frame = ttk.Frame(self.my_frame1, width=700, height=100)
         self.sound_frame.grid(row=4, column=0, columnspan=4)
 
         # create sub frame to display times
-        self.time_frame = Frame(
+        self.time_frame = ttk.Frame(
             self.my_frame1, width=600, height=100,
             highlightbackground="silver", highlightthickness=1,
             relief="ridge", padx=10)
@@ -78,43 +99,127 @@ class EventTimer(Frame):
 
         # Create Labels
         # Start-time label.
-        self.start_time_label = Label(self.time_frame, font=('Helvetica', 10))
+        self.start_time_label = ttk.Label(self.time_frame, font=('Helvetica', 10))
         self.start_time_label.grid(row=0, column=0, padx=40, pady=10)
 
         # Finish-time (= start_time + duration) label.
-        self.finish_time_label = Label(self.time_frame, font=('Helvetica', 10))
+        self.finish_time_label = ttk.Label(self.time_frame, font=('Helvetica', 10))
         self.finish_time_label.grid(row=0, column=1, padx=40, pady=10)
 
         # Current-time label
-        self.time_now_label = Label(self.time_frame, font=('Helvetica', 10))
+        self.time_now_label = ttk.Label(self.time_frame, font=('Helvetica', 10))
         self.time_now_label.grid(row=0, column=2, padx=40, pady=10)
 
         # Remaining-time label ... text to be created later.
-        self.remaining_time_label = Label(self.my_frame1, font=('Helvetica', 80), fg=self.color)
+        self.remaining_time_label = ttk.Label(self.my_frame1, font=('Helvetica', 80), fg=self.color)
         self.remaining_time_label.grid(row=1, column=0, columnspan=4, pady=20)
 
         self.create_buttons()
         self.create_config_widgets()
         self.set_timer_display()
 
+    def create_widgets(self):
+        my_notebook = ttk.Notebook(self)
+        my_notebook.pack()
+
+        self.app_frame = ttk.Frame(my_notebook, width=800, height=500)
+        self.settings_frame = ttk.Frame(my_notebook, width=800, height=300)
+
+        self.sound_frame = ttk.Frame(self.settings_frame, width=700, height=100)
+        self.time_frame = ttk.Frame(self.settings_frame, width=700, height=300)
+
+        # Sound Settings
+        #  Start-sound
+        self.start_sound_label = ttk.Label(self.sound_frame, text="Starting Sound:", font=("Arial", 12))
+        self.start_sound_label.grid(row=0, column=0, padx=10, pady=10, sticky=tk.W)
+
+        self.start_sound_entry = ttk.Entry(self.sound_frame, width=50)
+        self.start_sound_entry.insert(tk.END, self.start_event_sound)
+        self.start_sound_entry.grid(row=0, column=1, padx=10, pady=10)
+
+        self.start_sound_button = ttk.Button(
+            self.sound_frame, text="Browse", command=self.browse_start_sound)
+        self.start_sound_button.grid(row=0, column=2, padx=10, pady=10)
+        # Warning-sound
+        self.warning_sound_label = ttk.Label(
+            self.sound_frame, text="Warning Sound:", font=("Arial", 12))
+        self.warning_sound_label.grid(row=1, column=0, padx=10, pady=10, sticky=tk.W)
+
+        self.warning_sound_entry = ttk.Entry(
+            self.sound_frame, width=50)
+        self.warning_sound_entry.insert(
+            tk.END, self.warning_sound)
+        self.warning_sound_entry.grid(row=1, column=1, padx=10, pady=10)
+
+        self.warning_sound_button = ttk.Button(
+            self.sound_frame, text="Browse", command=self.browse_warning_sound)
+        self.warning_sound_button.grid(row=1, column=2, padx=10, pady=10)
+        # End-sound
+        self.end_sound_label = ttk.Label(
+            self.sound_frame, text="Ending Sound:", font=("Arial", 12))
+        self.end_sound_label.grid(row=2, column=0, padx=10, pady=10, sticky=tk.W)
+
+        self.end_sound_entry = ttk.Entry(self.sound_frame, width=50)
+        self.end_sound_entry.insert(tk.END, self.end_event_sound)
+        self.end_sound_entry.grid(row=2, column=1, padx=10, pady=10)
+
+        self.end_sound_button = ttk.Button(self.sound_frame, text="Browse", command=self.browse_end_sound)
+        self.end_sound_button.grid(row=2, column=2, padx=10, pady=10)
+
+        self.sound_frame.pack()
+
+        # Timer Settings
+        self.timer_frame = ttk.Frame(self.time_frame, width=700, height=100)
+
+        self.timer_label = ttk.Label(self.timer_frame, text="Event Duration (seconds):", font=("Arial", 12))
+        self.timer_label.grid(row=0, column=0, padx=10, pady=10, sticky=tk.W)
+
+        self.timer_entry = ttk.Entry(self.timer_frame, width=10)
+        self.timer_entry.insert(tk.END, self.event_duration)
+        self.timer_entry.grid(row=0, column=1, padx=10, pady=10)
+
+        self.timer_frame.pack()
+
+        self.warning_frame = ttk.Frame(self.time_frame, width=700, height=100)
+
+        self.warning_label = ttk.Label(self.warning_frame, text="Warning Time (seconds):", font=("Arial", 12))
+        self.warning_label.grid(row=0, column=0, padx=10, pady=10, sticky=tk.W)
+
+        self.warning_entry = ttk.Entry(self.warning_frame, width=10)
+        self.warning_entry.insert(tk.END, self.warning_time)
+        self.warning_entry.grid(row=0, column=1, padx=10, pady=10)
+
+        self.warning_frame.pack()
+        self.time_frame.pack()
+
+        self.save_button = ttk.Button(self.settings_frame, text="Save Settings", command=self.save_settings)
+        self.save_button.pack(side=tk.RIGHT, padx=10, pady=10)
+
+        self.reset_button = ttk.Button(self.settings_frame, text="Reset Settings", command=self.reset_settings)
+        self.reset_button.pack(side=tk.RIGHT, padx=10, pady=10)
+
+        my_notebook.add(self.app_frame, text="Application")
+        my_notebook.add(self.settings_frame, text="Settings")
+
+        
     def create_buttons(self):
         """Method to create the App buttons and display remaining event-time"""
         # Add Start-button
-        start_button = Button(
+        start_button = ttk.Button(
             self.my_frame1,
             text="Start Timer", font=("Helvetica", 16),
             command=self.start_timer)
         start_button.grid(row=0, column=0, padx=20, pady=20)
 
         # Add Stop-button
-        stop_button = Button(
+        stop_button = ttk.Button(
             self.my_frame1,
             text="Stop Timer", font=("Helvetica", 16),
             command=self.stop_timer)
         stop_button.grid(row=0, column=1, padx=20, pady=20, ipadx=20)
 
         # Add Reset-button
-        reset_button = Button(
+        reset_button = ttk.Button(
             self.my_frame1,
             text="Reset Timer", font=("Helvetica", 16),
             command=self.reset_timer)
@@ -133,7 +238,7 @@ class EventTimer(Frame):
         for v in sounds.values():
             sound_track = v.get("sound_track")
             button_text = v.get("button_text")
-            play_sound_button = Button(
+            play_sound_button = ttk.Button(
                 self.sound_frame,
                 text=button_text, font=("Helvetica", 10),
                 command=lambda track=sound_track: self.play_audio_thread(track))
@@ -141,19 +246,18 @@ class EventTimer(Frame):
             column += 1
 
         # Stop-sound button
-        stop_sound_button = Button(
+        stop_sound_button = ttk.Button(
             self.sound_frame,
             text="Stop\nAudio", font=("Helvetica", 10), bg="indianred1",
             command=self.stop_audio)
         stop_sound_button.grid(row=0, column=3, padx=5, pady=10, ipadx=20)
 
         # Quit-button
-        quit_button = Button(
+        quit_button = ttk.Button(
             self.sound_frame,
             text="Quit", font=("Helvetica", 16), bg="red3", fg="white",
             command=self.master.quit)
         quit_button.grid(row=0, column=4, padx=15, pady=10, ipadx=20)
-
 
     def start_timer(self):
         """ Start the timer from the 'Start-button """
@@ -173,7 +277,6 @@ class EventTimer(Frame):
         # Set text for 'remaining-time' and 'current-time' labels
         self.update_timer()
 
-
     def update_timer(self) -> int:
         """Method to display the passed time to the App screen"""
         # Update 'current-time' label.
@@ -181,9 +284,7 @@ class EventTimer(Frame):
         self.time_now_label.configure(text=f"Current-time: {self.time_now.strftime(self.fmt)}")
         # Update the 'remaining-time' label.
         remaining_time = self.get_remaining_time()
-        time_format = strf_delta(datetime.timedelta(seconds=remaining_time), self.fmt)
-        self.remaining_time_label.configure(text=time_format)
-
+        self.remaining_time_label.configure(text=strf_delta(remaining_time))
         return remaining_time
 
     def get_remaining_time(self) -> int:
@@ -192,21 +293,20 @@ class EventTimer(Frame):
         else:
             return self._event_duration
 
-
     def countdown(self, remaining_time_in_seconds: int):
         """Method that does the actual event countdown"""
         if self.timer_running:
+            remaining_time = self.update_timer()
             if remaining_time_in_seconds == self._warning_time:
                 self.play_audio_thread(self._warning_sound)
                 self.remaining_time_label.configure(fg="red")
             elif remaining_time_in_seconds == 0:
                 self.play_audio_thread(self._end_event_sound)
-                self.remaining_time_label.configure(text="0:0:0")
+                self.remaining_time_label.configure(text="00:00:00")
                 # Stop timer
                 self.timer_running = False
-
-            # self.update_timer()
-            self._alarm_id = self.master.after(1000, self.countdown, self.update_timer())
+            # Update timer
+            self._alarm_id = self.master.after(1000, self.countdown, remaining_time)
         else:
             self._alarm_id = self.master.after(1000, self.countdown, remaining_time_in_seconds)
 
@@ -229,8 +329,7 @@ class EventTimer(Frame):
 
         thread1 = Thread(target=playback.play())
         thread1.start()
-
-        playback.play()
+        # playback.play()
 
     @staticmethod
     def stop_audio():
@@ -279,11 +378,11 @@ class EventTimer(Frame):
         """Method to change the event-duration and warning-time"""
         # change event timings
         # Display current setting
-        widget_name = Entry(self.my_frame2, width=30)
+        widget_name = ttk.Entry(self.my_frame2, width=30)
         widget_name.grid(row=grid_row, column=1, padx=5, pady=5)
         widget_name.insert(0, f"{config['AppSettings'][config_field]}")
 
-        time_button = Button(self.my_frame2,
+        time_button = ttk.Button(self.my_frame2,
             text=button_text, width=30, anchor="w",
             command=lambda arg1=grid_row, arg2=config_field, arg3=widget_name:
             self.change_duration(arg1, arg2, arg3))
@@ -294,9 +393,9 @@ class EventTimer(Frame):
         """Method to save changes to config.ini and display updated values"""
         duration = widget_name.get()
         # Update configuration file
-        helper.save_config(CONFIG_FILE, config, "AppSettings", config_field, duration)
+        save_config(CONFIG_FILE, config, "AppSettings", config_field, duration)
         # Display changed value
-        widget_name = Label(
+        widget_name = ttk.Label(
             self.my_frame2,
             text=f"Value changed to {config['AppSettings'][config_field]}",
             anchor="w", width=30)
@@ -310,13 +409,12 @@ class EventTimer(Frame):
 
     def change_sound_files(self, grid_row, config_field, button_text, widget_name):
         """Method to change the "sound" files"""
-
         # Display current setting
-        widget_name = Entry(self.my_frame2, width=30)
+        widget_name = ttk.Entry(self.my_frame2, width=30)
         widget_name.grid(row=grid_row, column=1, padx=5, pady=5)
         widget_name.insert(0, f"{config['AppSettings'][config_field]}")
 
-        change_sound_button = Button(self.my_frame2, text=button_text, width=30, anchor="w",
+        change_sound_button = ttk.Button(self.my_frame2, text=button_text, width=30, anchor="w",
             command=lambda arg1=config_field, widget=widget_name:
             self.get_new_sound_file(arg1, widget)
         )
@@ -332,7 +430,7 @@ class EventTimer(Frame):
 
         field = str(Path(filename).name)
         # update config file
-        helper.save_config(CONFIG_FILE, config, 'AppSettings', config_field, field)
+        save_config(CONFIG_FILE, config, 'AppSettings', config_field, field)
         # refresh sound files in self
         self._start_event_sound = str(Path(self._sound_path, config["AppSettings"]["starting_sound"]))
         self._warning_sound = str(Path(self._sound_path, config["AppSettings"]["warning_sound"]))
@@ -341,18 +439,18 @@ class EventTimer(Frame):
         # refresh screens
         self.display_current_sound_file(config_field, widget)
 
-    @staticmethod
-    def display_current_sound_file(config_field, widget):
+    # @staticmethod
+    def display_current_sound_file(self, config_field, widget):
         """Method to display the selected sound files"""
         widget.delete(0, "end")
         widget.insert(0, f"{config['AppSettings'][config_field]}")
 
 
-class App(Tk):
+class App(tk.Tk):
     def __init__(self):
         super(App, self).__init__()
-
-        self.base_path = Path(__file__).parent.absolute()
+        self.config = config
+        self.base_path = BASE_PATH
         self.title(config['AppSettings']["app_title"])
         self.geometry(config['AppSettings']["app_geometry"])
         self.iconbitmap(str(self.base_path / config['AppSettings']["app_iconbitmap"]))
@@ -360,6 +458,7 @@ class App(Tk):
 
 if __name__ == "__main__":
     playback = Playback()
+    config = read_config(CONFIG_FILE)
     app = App()
     EventTimer(app)
     app.mainloop()
